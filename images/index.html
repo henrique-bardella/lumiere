@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title></title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      margin: 0;
+      background: #000;
+      scrollbar-width: none;
+    }
+
+    body {
+      height: 700vh;
+    }
+
+    body::-webkit-scrollbar {
+      display: none;
+    }
+
+    canvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+  </style>
+</head>
+<body>
+  <canvas aria-hidden="true"></canvas>
+
+  <script>
+    const FRAME_COUNT = 300;
+    const canvas = document.querySelector('canvas');
+    const context = canvas.getContext('2d', { alpha: false });
+    const frames = Array.from({ length: FRAME_COUNT });
+
+    let targetFrame = 0;
+    let currentFrame = 0;
+    let renderedFrame = -1;
+
+    const frameSource = (index) =>
+      `ezgif-frame-${String(index + 1).padStart(3, '0')}.jpg`;
+
+    function resizeCanvas() {
+      const ratio = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.round(window.innerWidth * ratio);
+      canvas.height = Math.round(window.innerHeight * ratio);
+      renderedFrame = -1;
+    }
+
+    function draw(index) {
+      const image = frames[index];
+      if (!image?.complete || !image.naturalWidth) return;
+
+      const scale = Math.max(
+        canvas.width / image.naturalWidth,
+        canvas.height / image.naturalHeight
+      );
+      const width = image.naturalWidth * scale;
+      const height = image.naturalHeight * scale;
+
+      context.drawImage(
+        image,
+        (canvas.width - width) / 2,
+        (canvas.height - height) / 2,
+        width,
+        height
+      );
+      renderedFrame = index;
+    }
+
+    function updateTarget() {
+      const scrollRange = document.documentElement.scrollHeight - window.innerHeight;
+      const progress = scrollRange > 0 ? window.scrollY / scrollRange : 0;
+      targetFrame = Math.max(0, Math.min(FRAME_COUNT - 1, progress * (FRAME_COUNT - 1)));
+    }
+
+    function animate() {
+      currentFrame += (targetFrame - currentFrame) * 0.14;
+
+      if (Math.abs(targetFrame - currentFrame) < 0.01) {
+        currentFrame = targetFrame;
+      }
+
+      const nextFrame = Math.round(currentFrame);
+      if (nextFrame !== renderedFrame) draw(nextFrame);
+      requestAnimationFrame(animate);
+    }
+
+    function loadFrame(index) {
+      const image = new Image();
+      image.decoding = 'async';
+      image.src = frameSource(index);
+      frames[index] = image;
+      return image;
+    }
+
+    const firstFrame = loadFrame(0);
+    firstFrame.addEventListener('load', () => draw(0), { once: true });
+
+    for (let index = 1; index < FRAME_COUNT; index += 1) {
+      loadFrame(index);
+    }
+
+    window.addEventListener('scroll', updateTarget, { passive: true });
+    window.addEventListener('resize', () => {
+      resizeCanvas();
+      updateTarget();
+    });
+
+    resizeCanvas();
+    updateTarget();
+    animate();
+  </script>
+</body>
+</html>
