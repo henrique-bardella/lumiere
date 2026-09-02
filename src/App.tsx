@@ -10,20 +10,51 @@ const frameUrl = (i: number) => `/ezgif-3f1b0fa5921bd5d4-jpg/ezgif-frame-${Strin
 function CinematicCanvas() {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const sceneRef = useRef<HTMLElement>(null)
+  const journeyRef = useRef(false)
   const [loaded, setLoaded] = useState(0)
   useEffect(() => {
     const canvas = canvasRef.current!, scene = sceneRef.current!, ctx = canvas.getContext('2d', { alpha: false })!
     const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
-    const total = 300, images: (HTMLImageElement | undefined)[] = Array(total)
-    let target = 0, current = 0, shown = -1, raf = 0, count = 0
-    const resize = () => { const dpr=Math.min(devicePixelRatio,3); canvas.width=innerWidth*dpr; canvas.height=innerHeight*dpr; shown=-1 }
-    const draw = (i:number) => { let img=images[i]; if(!img?.complete){for(let d=1;d<20&&!img?.complete;d++)img=images[Math.max(0,i-d)]||images[Math.min(total-1,i+d)]} if(!img?.naturalWidth)return; const s=Math.max(canvas.width/img.naturalWidth,canvas.height/img.naturalHeight),w=img.naturalWidth*s,h=img.naturalHeight*s; ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.drawImage(img,(canvas.width-w)/2,(canvas.height-h)/2,w,h);shown=i }
-    const update = () => { const r=scene.getBoundingClientRect(),distance=scene.offsetHeight-innerHeight;target=reduced?0:Math.max(0,Math.min(1,-r.top/distance))*(total-1) }
-    const tick = () => { current+=(target-current)*.12;const i=Math.round(current);if(i!==shown)draw(i);raf=requestAnimationFrame(tick) }
-    const load = (i:number) => { const img=new Image();img.decoding='async';img.src=frameUrl(i);img.onload=()=>{count++;setLoaded(Math.round(count/total*100));if(i===0)draw(0)};images[i]=img }
-    resize();for(let i=0;i<total;i++)load(i);update();tick()
+    const total = 300, maxCachedFrames = 32
+    const images = new Map<number, HTMLImageElement>(), pending = new Set<number>()
+    let target = 0, current = 0, shown = -1, raf = 0, mounted = true
+
+    const draw = (requested:number) => {
+      let nearest = -1
+      for (const [index, image] of images) {
+        if (!image.complete || !image.naturalWidth) continue
+        if (nearest < 0 || Math.abs(index-requested) < Math.abs(nearest-requested)) nearest=index
+      }
+      if (nearest < 0 || nearest === shown) return
+      const img=images.get(nearest)!,s=Math.max(canvas.width/img.naturalWidth,canvas.height/img.naturalHeight),w=img.naturalWidth*s,h=img.naturalHeight*s
+      ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.drawImage(img,(canvas.width-w)/2,(canvas.height-h)/2,w,h);shown=nearest
+    }
+    const trimCache = (keep:number) => {
+      if (images.size <= maxCachedFrames) return
+      const removable=[...images.keys()].filter(index=>index!==shown).sort((a,b)=>Math.abs(b-keep)-Math.abs(a-keep))
+      while(images.size>maxCachedFrames&&removable.length){const index=removable.shift()!;const image=images.get(index);if(image)image.src='';images.delete(index)}
+    }
+    const load = (index:number) => {
+      if(index<0||index>=total||images.has(index)||pending.has(index)||pending.size>=20)return
+      pending.add(index)
+      const img=new Image();img.decoding='async'
+      img.onload=()=>{pending.delete(index);if(!mounted)return;images.set(index,img);if(index===0)setLoaded(100);draw(Math.round(current));trimCache(Math.round(current))}
+      img.onerror=()=>pending.delete(index)
+      img.src=frameUrl(index)
+    }
+    const requestWindow = (center:number) => {
+      load(center)
+      for(let distance=1;distance<=6;distance++){load(center+distance);load(center-distance)}
+    }
+    const resize = () => { const dpr=Math.min(devicePixelRatio,2); canvas.width=Math.round(innerWidth*dpr); canvas.height=Math.round(innerHeight*dpr); shown=-1;draw(Math.round(current)) }
+    const update = () => {
+      const r=scene.getBoundingClientRect(),distance=Math.max(1,scene.offsetHeight-innerHeight),progress=Math.max(0,Math.min(1,-r.top/distance))
+      target=(reduced&&!journeyRef.current?Math.round(progress*11)/11:progress)*(total-1)
+    }
+    const tick = () => { current=reduced&&!journeyRef.current?target:current+(target-current)*.16;const i=Math.round(current);requestWindow(i);draw(i);raf=requestAnimationFrame(tick) }
+    resize();load(0);update();tick()
     addEventListener('scroll',update,{passive:true});addEventListener('resize',resize)
-    return()=>{cancelAnimationFrame(raf);removeEventListener('scroll',update);removeEventListener('resize',resize)}
+    return()=>{mounted=false;cancelAnimationFrame(raf);images.forEach(image=>image.src='');images.clear();removeEventListener('scroll',update);removeEventListener('resize',resize)}
   },[])
 
   const startJourney = (event: MouseEvent<HTMLAnchorElement>) => {
@@ -31,26 +62,25 @@ function CinematicCanvas() {
     const destination = document.getElementById('essencia')
     if (!destination) return
 
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      destination.scrollIntoView()
-      return
-    }
-
     const start = window.scrollY
     const end = destination.offsetTop
     const distance = end - start
-    const duration = 8000
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
+    const duration = reduced ? 6000 : 12000
     const startedAt = performance.now()
     const root = document.documentElement
     const previousScrollBehavior = root.style.scrollBehavior
+    journeyRef.current = true
     root.style.scrollBehavior = 'auto'
 
     const move = (time: number) => {
       const progress = Math.min((time - startedAt) / duration, 1)
-      window.scrollTo(0, start + distance * progress)
+      const eased = -(Math.cos(Math.PI * progress) - 1) / 2
+      window.scrollTo(0, start + distance * eased)
       if (progress < 1) {
         requestAnimationFrame(move)
       } else {
+        journeyRef.current = false
         root.style.scrollBehavior = previousScrollBehavior
       }
     }
